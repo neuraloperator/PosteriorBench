@@ -228,14 +228,32 @@ class DatasetAdapter(ABC):
         )
         for split in split_names:
             split_dataset = dataset[split]
+            stored_ids = (
+                split_dataset.select_columns(["case_id"])["case_id"]
+                if "case_id" in split_dataset.column_names
+                else None
+            )
             for index in range(len(split_dataset)):
-                case_number = offset + index + 1
+                if stored_ids is None:
+                    case_id = f"{prefix}_{offset + index + 1}"
+                else:
+                    value = stored_ids[index]
+                    if (
+                        isinstance(value, (bool, np.bool_))
+                        or not isinstance(value, (int, np.integer))
+                        or value < 0
+                    ):
+                        raise ValueError(
+                            f"case_id must be a nonnegative integer: "
+                            f"{source}::{split}[{index}] has {value!r}"
+                        )
+                    case_id = str(int(value))
                 refs.append(
                     HFCaseRef(
                         source=source,
                         split=split,
                         index=index,
-                        stem=f"{prefix}_{case_number}",
+                        stem=case_id,
                     )
                 )
             offset += len(split_dataset)
@@ -250,18 +268,27 @@ class DatasetAdapter(ABC):
             self._hf_dataset_cache = cache
         if source not in cache:
             _, _, load_from_disk = _require_datasets()
-            cache[source] = load_from_disk(source).with_format("numpy")
+            # The default NumPy formatter downcasts floating arrays to float32.
+            cache[source] = load_from_disk(source).with_format("numpy", dtype=None)
         return cache[source]
 
-    def _load_hf_row(self, ref: HFCaseRef) -> dict[str, Any]:
-        dataset = self._load_hf_dataset(ref.source)
-        return dataset[ref.split][ref.index]
+    def _load_hf_row(
+        self, ref: HFCaseRef, columns: tuple[str, ...] | None = None
+    ) -> dict[str, Any]:
+        dataset = self._load_hf_dataset(ref.source)[ref.split]
+        if columns is not None:
+            dataset = dataset.select_columns(
+                [name for name in columns if name in dataset.column_names]
+            )
+        return dataset[ref.index]
 
     def _hf_case_id(self, ref: HFCaseRef, _row: dict[str, Any]) -> str:
         return ref.stem
 
     def _load_hf_case(self, ref: HFCaseRef) -> BenchmarkCase:
-        row = self._load_hf_row(ref)
+        row = self._load_hf_row(
+            ref, columns=("case_id", "a_ref", "u_ref", "u_obs", "mask", "metadata")
+        )
         case_id = self._hf_case_id(ref, row)
 
         if self.name in {"poisson", "darcy"}:
@@ -289,13 +316,28 @@ class DatasetAdapter(ABC):
             }
         elif self.name == "ccs":
             target = _squeeze_single_channel(row["a_ref"], name="a_ref")
-            observed = _squeeze_single_channel(row["u_ref"], name="u_ref")
-            sensor_coords = _sensor_coords_from_metadata(row)
-            if sensor_coords is None:
-                sensor_coords = _fixed_column_coords(
-                    target.shape,
-                    self.hf_fixed_sensor_columns,
-                )
+            if "u_obs" in row:
+                observed = _squeeze_single_channel(row["u_obs"], name="u_obs")
+                mask = np.asarray(row.get("mask"))
+                if (
+                    observed.shape != target.shape
+                    or mask.shape != observed.shape
+                    or not np.isin(mask, (0, 1)).all()
+                    or not np.any(mask)
+                ):
+                    raise ValueError(
+                        "CCS u_obs and mask must match a_ref's shape, "
+                        "with a nonempty binary mask"
+                    )
+                sensor_coords = np.argwhere(mask)
+            else:
+                observed = _squeeze_single_channel(row["u_ref"], name="u_ref")
+                sensor_coords = _sensor_coords_from_metadata(row)
+                if sensor_coords is None:
+                    sensor_coords = _fixed_column_coords(
+                        target.shape,
+                        self.hf_fixed_sensor_columns,
+                    )
             fields = {
                 self.target_field: target,
                 self.observed_field: observed,

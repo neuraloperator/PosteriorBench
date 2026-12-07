@@ -116,3 +116,19 @@ Generation code and setup instructions are available for [Darcy and Poisson](dat
 Table 2 from the paper reports the main PosteriorBench results. Lower is better for all metrics.
 
 ![Table 2. Main benchmark results](assets/main_table.png)
+
+## Citation
+
+If you use PosteriorBench, please cite our paper:
+
+```bibtex
+@misc{yao2026posteriorbench,
+  title = {{PosteriorBench}: From Point Estimates to Posterior Matching in Evaluating Generative Inverse Solvers},
+  author = {Jiachen Yao and Zi-Siang Hsu and Xi Deng and Aditi Gupta and Zhuoyuan Wang and Xin Ju and Sally M Benson and Gege Wen and Anima Anandkumar},
+  year = {2026},
+  eprint = {2609.20794},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.LG},
+  url = {https://arxiv.org/abs/2609.20794}
+}
+```
